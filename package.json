@@ -8,9 +8,14 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "check": "node --check src/model.js && node --check src/renderer.js && node --check src/app.js && node --check scripts/dev.mjs && node --check tests/tests.js && node --check src/solid-renderer.js",
-    "test": "node scripts/test-help.mjs"
+    "test": "node scripts/test-help.mjs",
+    "typecheck": "tsc --noEmit",
+    "compile": "tsc -p tsconfig.json"
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }
