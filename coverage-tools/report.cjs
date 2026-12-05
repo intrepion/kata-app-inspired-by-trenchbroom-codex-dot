@@ -132,6 +132,20 @@ async function app(opts={}){
  ui.pointer('viewtop','pointerdown',400,300);ui.pointer('viewtop','pointermove',460,345,{pointerId:2});ui.pointer('viewtop','lostpointercapture',460,345);ui.status(/cancelled/);
  const beforeFile=ui.snap();ui.el('file-input').files=[];await ui.el('file-input').onchange({target:ui.el('file-input')});A.deepEqual(ui.snap(),beforeFile);
  ui.el('file-input').files=[{size:150,text:async()=>JSON.stringify({...initial,name:'File scene'})}];await ui.el('file-input').onchange({target:ui.el('file-input')});ui.click('confirm-replace');A.equal(ui.snap().name,'File scene');
+
+ // Empty scenes keep the inspector and keyboard operations inert; canceled replacement
+ // retains the current editor and Undo can recover a confirmed replacement.
+ ui.click('new-button');ui.el('confirm-dialog').close();
+ A.equal(ui.snap().name,'File scene');
+ ui.click('new-button');ui.click('confirm-replace');
+ const empty=ui.snap();A.deepEqual(empty.objects,[]);
+ ui.change('object-name','Ignored');ui.change('pos-x',64);
+ ui.click('duplicate-button');ui.click('delete-button');ui.click('focus-button');
+ A.equal(ui.press('ArrowLeft'),false);
+ A.deepEqual(ui.snap(),empty);
+ ui.click('undo-button');A.equal(ui.snap().name,'File scene');
+ ui.click('redo-button');A.deepEqual(ui.snap(),empty);
+
  ui.capture();
  const tests=fs.readFileSync('tests/tests.js','utf8'), beforePixel=tests.indexOf('const renderCanvas=');
  A.ok(beforePixel>0);A.equal((tests.slice(0,beforePixel).match(/^test\(/gm)||[]).length,39);
