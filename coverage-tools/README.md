@@ -20,3 +20,13 @@ existing model/geometry checks extracted from the unmodified browser test
 source. It does not rerun the browser-specific assertions, compare pixels,
 or validate a physical GPU. The original browser suite remains unchanged
 and can still be run separately as described by the project.
+
+The expanded suite measures 194/194 lines and 436/441 branches (98.87%).
+It verifies scene selection and movement, gesture cancellation, undo/redo
+limits, object count and world bounds, renderer defaults and depth ordering,
+and development-preview defaults and responses. An optional raw map is
+available by passing an output filename to the reporter.
+
+Five defensive alternatives remain in the denominator: an unused empty
+commit message; an unused default color multiplier; degenerate projected
+triangles; and preview checks for outside-root paths and non-regular files.
