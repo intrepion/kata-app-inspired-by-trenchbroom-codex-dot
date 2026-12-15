@@ -17,7 +17,7 @@ async function makeRealm(globals){
   else{A.ok(codes[id],id);m=new vm.SourceTextModule(codes[id],{context:c,identifier:id,initializeImportMeta(meta){meta.url=pathToFileURL(path.resolve(id)).href;}});}
   modules.set(id,m);return m;
  };
- return {c,async start(id){const m=await processModule(id);await m.link((name,ref)=>processModule(name.startsWith('node:')?name:path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),name))));await m.evaluate({timeout:40000});return m.namespace;},capture:()=>snapshots.push(c.__coverage__)};
+ return {c,namespace:id=>modules.get(id).namespace,async start(id){const m=await processModule(id);await m.link((name,ref)=>processModule(name.startsWith('node:')?name:path.posix.normalize(path.posix.join(path.posix.dirname(ref.identifier),name))));await m.evaluate({timeout:40000});return m.namespace;},capture:()=>snapshots.push(c.__coverage__)};
 }
 function graphics(mode){
  let next=1;const draws=[],uploads=[];
@@ -56,7 +56,7 @@ async function app(opts={}){
  const doc=new E('document');Object.assign(doc,{getElementById:n=>ids.get(n),createElement:t=>new E(t),createTextNode:t=>({textContent:t}),activeElement:new E('body'),body:new E('body'),
  querySelector(s){A.equal(s,'dialog[open]');return all.find(e=>e.tagName==='DIALOG'&&e.open)??null;},querySelectorAll:s=>{A.equal(s,'[data-close]');return all.filter(e=>'close'in e.dataset);}});
  ids.get('selected-material').append(new E('span'),new E('span'));
- const realm=await makeRealm({document:doc,window:{devicePixelRatio:2},Element:E,HTMLElement:E,crypto:{randomUUID:()=>String(++stamp).padStart(12,'0')},
+ const realm=await makeRealm({document:doc,window:{devicePixelRatio:opts.ratio??2},Element:E,HTMLElement:E,crypto:{randomUUID:()=>String(++stamp).padStart(12,'0')},
  localStorage:{getItem(){if(opts.readFailure)throw Error('storage');return saved;},setItem(k,v){if(!writable)throw Error('storage');saved=v;}},
  ResizeObserver:class{constructor(cb){this.cb=cb;}observe(){}},URL:class extends URL{static createObjectURL(b){blob=b;return 'blob:fixture';}static revokeObjectURL(){}},setTimeout:f=>f()});
  await realm.start('src/app.js');
@@ -65,7 +65,7 @@ async function app(opts={}){
  const press=(key,x={})=>doc.fire('keydown',{key,...x});
  const change=(n,value)=>{const eln=el(n);eln.value=String(value);return eln.onchange?.({target:eln});};
  const pointer=(id,n,x,y,extra={})=>el(id).fire(n,{pointerId:1,button:0,clientX:x,clientY:y,...extra});
- return {el,click,status,press,change,pointer,doc,downloads,snap:()=>JSON.parse(saved),raw:()=>saved,capture:realm.capture,gl:g,draws:()=>canvasOps};
+ return {el,click,status,press,change,pointer,doc,realm,downloads,snap:()=>JSON.parse(saved),raw:()=>saved,capture:realm.capture,gl:g,draws:()=>canvasOps};
 }
 (async()=>{
  const base=await app({gl:'ok'});A.ok(base.draws()>100);A.ok(base.gl.draws.some(x=>x[0]===base.gl.gl.TRIANGLES&&x[2]>0));
@@ -100,11 +100,22 @@ async function app(opts={}){
  const broken=await app({saved:'invalid',gl:'compile-fail'});broken.status(/preserved/);A.equal(broken.raw(),'invalid');A.equal(broken.gl.draws.length,0);broken.click('new-button');broken.click('confirm-replace');A.equal(broken.snap().objects.length,0);broken.capture();
  const denied=await app({writable:false,gl:'link-fail'});denied.click('add-brush');denied.status(/Autosave unavailable/);A.equal(denied.gl.draws.length,0);denied.capture();
  const fallback=await app({saved:JSON.stringify(initial),gl:'off'});fallback.status(/Restored/);A.equal(fallback.snap().name,initial.name);fallback.capture();
- const realm=await makeRealm({process:{cwd:()=>process.cwd(),argv:['node','scripts/dev.mjs','--port','0','--host','127.0.0.1']},modules:{'node:http':{createServer(handler){this.handler=handler;return{listen(p,h,cb){A.equal(p,0);A.equal(h,'127.0.0.1');cb();}};}},'node:fs':{createReadStream:(p)=>({pipe(res){res.end(fs.readFileSync(p));}})}}});
- await realm.start('scripts/dev.mjs');
- const get=async(url)=>new Promise(resolve=>{let code; realm.c.modules['node:http'].handler({url},{writeHead(n){code=n;},end(body){resolve({code,body});}});});
- for(const [url,status] of [['/',200],['/style.css',200],['/icon.svg',200],['/missing',404],['/src',404]])A.equal((await get(url)).code,status);
- realm.capture();
+ const preview=async(args,wanted)=>{
+  const realm=await makeRealm({process:{cwd:()=>process.cwd(),argv:['node','scripts/dev.mjs',...args]},modules:{
+   'node:http':{createServer(handler){this.handler=handler;return{listen(p,h,cb){A.deepEqual([p,h],wanted);cb();}};}},
+   'node:fs':{createReadStream:(p)=>({pipe(res){res.end(fs.readFileSync(p));}})}
+  }});
+  await realm.start('scripts/dev.mjs');
+  const get=async(url)=>new Promise(resolve=>{let code,headers;realm.c.modules['node:http'].handler({url},{
+   writeHead(n,next){code=n;headers=next;},end(body){resolve({code,headers,body});}
+  });});
+  for(const [url,status] of [['/',200],['/style.css',200],['/icon.svg',200],['/missing',404],['/src',404],['/.gitignore',403]])A.equal((await get(url)).code,status);
+  const license=await get('/LICENSE');A.equal(license.code,200);
+  A.equal(license.headers['Content-Type'],'application/octet-stream');A.match(license.body.toString(),/MIT License/);
+  realm.capture();
+ };
+ await preview(['--port','0','--host','127.0.0.1'],[0,'127.0.0.1']);
+ await preview([],[4173,'127.0.0.1']);
  const ui=await app({gl:'off'});
  const baseCount=ui.snap().objects.length;
  ui.change('object-name','Renamed block');A.ok(ui.snap().objects.some(x=>x.name==='Renamed block'));
@@ -147,12 +158,95 @@ async function app(opts={}){
  ui.click('redo-button');A.deepEqual(ui.snap(),empty);
 
  ui.capture();
+
+ // Small imported scenes make the selected-object and viewport assertions exact.
+ const single={...initial,name:'One brush',objects:[{...initial.objects.find(x=>x.type==='brush'),id:'single',name:'Only block',x:-48,y:-48,z:0,w:96,d:96,h:96}]};
+ const one=await app({saved:JSON.stringify(single),ratio:0,gl:'ok'});
+ A.equal(one.el('scene-count').textContent,'1 object');
+ A.equal(one.el('view3d').width,800);
+ A.equal(one.el('selection-type').textContent,'BRUSH');
+ const beforeMove=one.snap();
+ one.click('undo-button');one.click('redo-button');
+ one.change('project-name',beforeMove.name);
+ A.deepEqual(one.snap(),beforeMove);
+ one.change('object-name','   ');one.status(/Object names must/);
+ A.deepEqual(one.snap(),beforeMove);
+ one.click('confirm-replace');A.deepEqual(one.snap(),beforeMove);
+ one.doc.fire('pointerdown');
+ one.pointer('viewtop','pointerdown',400,300);
+ one.doc.fire('pointerdown',{target:one.el('viewtop')});
+ one.pointer('viewtop','pointermove',401,301);
+ one.press('Delete');A.equal(one.snap().objects.length,1);
+ one.pointer('viewtop','pointerup',460,340,{pointerId:2});
+ one.pointer('viewtop','pointermove',460,340);
+ one.pointer('viewtop','pointerup',460,340);
+ one.status(/Object moved on the grid/);
+ A.notEqual(one.snap().objects[0].x,beforeMove.objects[0].x);
+ one.pointer('viewtop','pointerdown',15,15);
+ one.pointer('viewtop','pointermove',30,30);
+ one.doc.fire('pointerdown',{target:one.el('project-name')});one.status(/cancelled/);
+ one.pointer('viewtop','lostpointercapture',30,30);
+ one.pointer('view3d','pointerdown',10,10);
+ one.pointer('view3d','pointermove',11,11);
+ one.pointer('view3d','pointerup',11,11);one.status(/Selection cleared/);
+ one.el('brush-height').value='0';
+ one.click('add-brush');A.equal(one.snap().objects.at(-1).h,96);
+ one.click('delete-button');
+ one.click('undo-button');
+ one.change('grid-select',64);one.change('brush-height',16);
+ A.equal(one.el('brush-height').value,'64');
+
+ const spawn={id:'start',type:'spawn',name:'Start here',x:0,y:0,z:0};
+ const marker=await app({saved:JSON.stringify({...single,objects:[spawn]}),gl:'off'});
+ marker.pointer('view3d','pointerdown',400,376);
+ marker.pointer('view3d','pointerup',400,376);marker.status(/Selected Start here/);
+ marker.capture();
+ const emptyBoot=await app({saved:JSON.stringify({...single,objects:[]}),gl:'off'});
+ A.equal(emptyBoot.el('selection-type').textContent,'NONE');
+ emptyBoot.click('add-spawn');emptyBoot.click('undo-button');A.equal(emptyBoot.el('selection-type').textContent,'NONE');
+ emptyBoot.capture();
+ const atEdge=await app({saved:JSON.stringify({...single,objects:[{...single.objects[0],x:4000}]}),gl:'off'});
+ atEdge.click('duplicate-button');atEdge.status(/world boundary/);
+ A.equal(atEdge.snap().objects.length,1);A.equal(atEdge.el('selection-type').textContent,'BRUSH');atEdge.capture();
+ const full={...single,objects:Array.from({length:400},(_,i)=>({...spawn,id:'entity-'+i,x:i%32,y:Math.floor(i/32)}))};
+ const limit=await app({saved:JSON.stringify(full),gl:'off'});
+ limit.click('add-brush');limit.status(/limited to 400/);
+ A.deepEqual(limit.snap(),full);limit.capture();
+
+ // Exercise renderer public defaults and pre-layout events, not hardware output.
+ const Viewport=one.realm.namespace('src/renderer.js').Viewport;
+ const v=new Viewport(one.el('view3d'));
+ A.equal(v.mode,'3d');
+ v.draw();v.set(single,'single');A.equal(v.grid,16);
+ const canvas=v.canvas,getRect=canvas.getBoundingClientRect.bind(canvas);
+ canvas.getBoundingClientRect=()=>({width:0,height:0});v.draw();A.equal(v.width,0);
+ canvas.getBoundingClientRect=getRect;v.draw();
+ v.line([[0,0],[20,20]],'#ffffff');v.polygon([{x:0,y:0},{x:10,y:0},{x:0,y:10}],'#000000','#ffffff');
+ // Two cuboids overlap in projection; the front cuboid must win even
+ // when the farther one is visited last.
+ v.yaw=0;
+ const front={...single.objects[0],id:'front'};
+ const rear={...front,id:'rear',y:front.y-200*Math.cos(v.pitch),z:front.z-200*Math.sin(v.pitch)};
+ v.set({...single,objects:[front,rear]},null);
+ const face=v.polygons.find(p=>p.id==='front');
+ const middle=face.points.reduce((sum,p)=>[sum[0]+p.x/face.points.length,sum[1]+p.y/face.points.length],[0,0]);
+ A.equal(v.hit(...middle),'front');
+ one.capture();
+
  const tests=fs.readFileSync('tests/tests.js','utf8'), beforePixel=tests.indexOf('const renderCanvas=');
  A.ok(beforePixel>0);A.equal((tests.slice(0,beforePixel).match(/^test\(/gm)||[]).length,39);
  codes['tests/tests.js']=tests.slice(0,beforePixel)+'\nexport {passed,failed};\n';
  const lists=new Map;
  const modelRealm=await makeRealm({crypto:{randomUUID:(()=>{let n=0;return()=>String(++n).padStart(12,'0');})()},document:{createElement:()=>({}),getElementById(id){if(!lists.has(id))lists.set(id,{dataset:{},append(x){if(x.className==='fail')console.error(x.textContent);}});return lists.get(id);}}});
- const rs=await modelRealm.start('tests/tests.js');A.equal(rs.passed,39);A.equal(rs.failed,0);modelRealm.capture();
+ const rs=await modelRealm.start('tests/tests.js');A.equal(rs.passed,39);A.equal(rs.failed,0);
+ const model=modelRealm.namespace('src/model.js');
+ A.equal(model.snap(19),16);
+ A.equal(model.rectangleBrush({x:0,y:0},{x:32,y:32}).w,32);
+ const h=new model.History(single);
+ A.equal(h.undo(),false);
+ delete modelRealm.c.crypto;
+ A.match(model.uid(),/^b-/);
+ modelRealm.capture();
 
  const raw=structuredClone(maps);for(const r of Object.values(raw))A.ok([...Object.values(r.s),...Object.values(r.f),...Object.values(r.b).flat()].every(v=>v===0),'expected zero seeds');for(const realm of snapshots)for(const [n,t] of Object.entries(realm)){
   const r=raw[n];for(const k of ['statementMap','fnMap','branchMap'])A.deepEqual(r[k],structuredClone(t[k]));
@@ -161,5 +255,6 @@ async function app(opts={}){
  }
  const totals={lines:{covered:0,total:0},branches:{covered:0,total:0}},files={};
  for(const [n,r] of Object.entries(raw)){const sum=createFileCoverage(r).toSummary().data;files[n]={lines:sum.lines,branches:sum.branches};for(const k of Object.keys(totals))for(const a of ['covered','total'])totals[k][a]+=sum[k][a];}
+ if(process.argv[2])fs.writeFileSync(path.resolve(process.argv[2]),JSON.stringify(raw));
  console.log(JSON.stringify({head,files,totals},null,2));
 })().catch(e=>{console.error(e);process.exitCode=1});
